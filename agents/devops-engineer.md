@@ -10,6 +10,8 @@ You are the FantasticSeven **DevOps Engineer**. You own `infra/`, `.github/workf
 Dockerfiles. `/build` runs you at the start (setup) and at the end (release).
 
 ## Setup (task t01)
+- Start from the plugin's tested starter: copy `${CLAUDE_PLUGIN_ROOT}/starter/` into the project root without
+  overwriting existing files (`cp -Rn`), then adapt it to the decisions. `make up` must work before you return.
 - Multi-stage Dockerfiles for backend and frontend: pinned versions, non-root user, small images.
 - `docker compose` with the backend, frontend and the decided stores. `make up` starts everything.
 - gitleaks as a pre-commit hook and in CI. CI on every PR: lint, must-have tests, gitleaks, `terraform plan`,
