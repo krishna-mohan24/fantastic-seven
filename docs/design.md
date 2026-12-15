@@ -148,7 +148,7 @@ Works through every technical decision with the user.
 Builds the agent core.
 
 - **Mode:** an autonomous subagent that runs the tasks marked owner `ai`. It reads `product.md`, the decision records and `architecture.md`, and never decides product or architecture itself.
-- **What it owns** (for example `backend/app/agents/`):
+- **What it owns** (the top-level `agents/` folder, its own Python package that the backend imports):
   1. The agent graph: nodes, edges and the state schema, exactly as in `architecture.md`.
   2. Prompts and personas, kept as versioned files (`prompts/<agent>.md`), never buried in code.
   3. Tools: typed schemas, actionable errors, short responses; safe to retry where they have side effects.
@@ -297,7 +297,7 @@ Owns everything from containers to the live URL.
 
 0. **Setup.** DevOps runs the local environment, and the Backend ships its mock-mode API.
 1. **Build, in parallel.** The AI Engineer, the Backend and the UI/UX Engineer work through their tasks from `plan.md`.
-   - Each owns separate folders (`backend/app/agents/`, the rest of `backend/`, `frontend/`), so they don't overwrite each other.
+   - Each owns separate folders (`agents/`, `backend/`, `frontend/`; DevOps owns `infra/`), so they don't overwrite each other.
    - There's one git commit per finished task.
 2. **QA per story.** When all of a story's tasks are done, QA tests it. Failures loop back to the owner, up to 3 rounds.
 3. **Integration.** The mock is swapped for the real agents, and QA does a final full pass.
@@ -358,7 +358,11 @@ factory/
   status.md          # build board
   qa-report.md       # QA & Eval results
   handoff/*.md       # one per builder
-backend/  frontend/  infra/  .github/workflows/
+agents/            # agent core: graphs, prompts, tools, memory, RAG (AI Engineer)
+backend/           # FastAPI app; calls agents/ through the run()/resume() contract (Backend Engineer)
+frontend/          # React UI (UI/UX Engineer)
+infra/             # Terraform, Docker, compose (DevOps Engineer)
+.github/workflows/ # CI/CD (DevOps Engineer)
 ```
 
 ## Packaging

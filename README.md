@@ -74,7 +74,8 @@ factory/
   architecture.md   C4 diagrams, agent graph, API contract
   plan.md           small, testable tasks with owners
   qa-report.md      eval scores, pass^3, latency and cost
-backend/            FastAPI + LangGraph agent core
+agents/             LangGraph agent core: graphs, prompts, tools, memory, RAG
+backend/            FastAPI API, streaming, data layer
 frontend/           React + TypeScript, streaming UI with approval cards
 infra/              Terraform modules for your chosen cloud
 .github/workflows/  CI with gitleaks, plus manual-only deploys
