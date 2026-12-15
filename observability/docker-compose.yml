@@ -1,0 +1,16 @@
+# Local Grafana stack for Claude Code telemetry: OTel collector, Prometheus, Loki, Tempo and Grafana in one image.
+# Ports bind to 127.0.0.1 only. Grafana: http://localhost:3000 (anonymous admin, local use only).
+name: fantastic-seven-observability
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    ports:
+      - "127.0.0.1:3000:3000"   # Grafana
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
+    volumes:
+      - ./grafana/provider.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/fantastic-seven.yaml:ro
+      - ./grafana/claude-code.json:/otel-lgtm/fantastic-seven/claude-code.json:ro
+      - lgtm-data:/data
+volumes:
+  lgtm-data:
