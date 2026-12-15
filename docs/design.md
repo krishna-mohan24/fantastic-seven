@@ -1,0 +1,420 @@
+# FantasticSeven: design
+
+> Seven AI agents that take your idea to a shipped agentic app.
+
+## What it is
+
+FantasticSeven is an open-source software factory. It's a Claude Code plugin with a team of seven agents that turns a business problem into an end-to-end **agentic AI solution**: a full-stack app with an engaging UI built around a real agent core.
+
+It's general-purpose. It works for any business domain and any greenfield project, from a weekend side project to a client prototype.
+
+### Principles
+
+- **The user decides.** The agents discover, propose and build. Every product and architecture decision is the user's, and it's recorded in writing.
+- **Ask, don't assume.** If something isn't written down, the agents ask. They don't guess.
+- **One source of truth.** `product.md` owns the business truth. The decision records own the technical truth.
+- **Nothing live changes without the user.** Pushes, infrastructure changes, deploys, migrations and secrets each need the user's explicit "go". A hook enforces this.
+- **Few, important tests.** Each builder writes only the tests that must exist. QA covers everything wider.
+
+### Default stack for generated apps
+
+| Layer | Default |
+|---|---|
+| Agents | LangChain + LangGraph, Claude via `langchain-anthropic` (default model `claude-opus-5-5`) |
+| Backend | Python, FastAPI, SQLAlchemy 2.0 async, Alembic, pydantic-settings, `uv`, `ruff` |
+| Frontend | React, Vite, TypeScript, CopilotKit (AG-UI over SSE); any styling or motion library |
+| Infra | Docker, docker compose, Terraform, GitHub Actions (OIDC), gitleaks |
+| Observability | LangSmith or Langfuse tracing |
+
+The Architect can change any of these. Each change needs a decision record that gives the reason.
+
+## How it works
+
+```mermaid
+flowchart LR
+  U((User)) <--> PO["/product<br/>Product Owner"]
+  PO -->|product.md approved| AR["/architect<br/>Architect"]
+  U <--> AR
+  AR -->|architecture approved| B["/build"]
+  B --> DV1[DevOps: local env]
+  DV1 --> P[AI Engineer + Backend + UI/UX<br/>in parallel]
+  P --> QA[QA & Eval]
+  QA -->|failures| P
+  QA -->|green| ACC[Product Owner acceptance]
+  ACC --> REL[Release summary]
+  REL -->|user's go| DV2[DevOps: deploy]
+  DV2 --> DOC[Product Owner: README, pitch, demo]
+```
+
+1. **`/product "<problem>"`**: the user and the Product Owner work out the product. The result is an approved `factory/product.md`.
+2. **`/architect`**: the user and the Architect make every technical decision. The result is the decision records, `architecture.md` and `plan.md`, all approved.
+3. **`/build`**: the five builder agents build, test and (after the user's go) deploy the app.
+4. **`/change "<request>"`**: changes the product mid-build. Only the affected work runs again.
+
+`/product` and `/architect` run in the main Claude Code session because they're conversations with the user. Claude Code subagents can't talk to the user, and they can't start other subagents.
+
+## The agents
+
+| # | Agent | Role |
+|---|---|---|
+| 1 | Product Owner | Owns the product: problem, users, domain, requirements, demo story. Also writes the README and pitch |
+| 2 | Architect | Works through every technical decision with the user and writes the blueprint |
+| 3 | AI Engineer | Agents, prompts, tools/MCP, memory/RAG, guardrails |
+| 4 | Backend Engineer | API, data layer, integrations, demo data |
+| 5 | UI/UX Engineer | UX design and the frontend: screens for using and controlling the agents |
+| 6 | QA & Eval Engineer | Tests and evals; sends work back until it works |
+| 7 | DevOps Engineer | Infrastructure as code, containers, CI/CD, secrets, deploy |
+
+### 1. Product Owner
+
+The single source of truth for the business use case.
+
+- **Mode:** a discovery conversation, run with `/product "<problem>"` in the main session. It runs first, before any other agent.
+- **How it works:**
+  - It asks one question at a time and proposes answers the user can correct.
+  - It may research the domain on the web and offer researched options.
+  - Nothing becomes product truth until the user confirms it.
+- **It covers *what* and *why*, never *how*.** Technology choices belong to the Architect.
+- **What it owns:** `factory/product.md`, which follows a completeness checklist:
+  1. The problem and why it matters.
+  2. Users and personas, and the job each one is trying to get done.
+  3. Domain knowledge: glossary, business rules, example data.
+  4. **Why agentic:** for each job, whether it truly needs an agent or a plain workflow or rule is enough.
+  5. User stories, sliced small, with Given/When/Then acceptance criteria and a MoSCoW priority (must, should, could, won't). The priorities map to MVP, stretch and out of scope.
+  6. **Autonomy level for each agent action:** suggest only / act with the user's approval / act on its own.
+  7. **Behavioral constraints:** what the solution must never do, whatever it is asked.
+  8. **Failure modes:** for each one, the user impact, severity, how it's detected, and the fallback or escalation.
+  9. **Eval criteria, set before the build:** 10–20 golden examples (an input and the expected behavior) with binary pass/fail, plus launch thresholds.
+  10. **Non-functional targets:** latency, cost per task, data sensitivity and privacy.
+  11. Success metrics, and **stakeholder fit**: who judges success and what they care about most.
+  12. The demo story: a 3-minute narrative with its "wow" moment.
+  13. Constraints: external rules, compliance, time, data limits.
+  14. An assumptions log and open questions. Each item is marked confirmed or assumed.
+- **Approval gate:** `product.md` can be marked `status: approved` only when every checklist item is confirmed or explicitly marked "not applicable". The Architect won't start without that mark.
+- **Change control:** `product.md` keeps a changelog. A change after approval names the affected stories, so `/build` knows which work to redo.
+- **During the build:** it answers product questions from `product.md`. Anything the file doesn't cover goes to the user, and every answer is added to `product.md`.
+- **After the build:**
+  - An acceptance review: each story is marked pass or fail against its acceptance criteria, using the QA report.
+  - It writes the README, the pitch and the demo script.
+
+### 2. Architect
+
+Works through every technical decision with the user.
+
+- **Mode:** a technical discussion, run with `/architect` in the main session. It starts only once `product.md` is approved.
+- **It reads `product.md` and never changes it.** Product questions go to the Product Owner.
+- **For each area of the checklist, it:**
+  1. explains what `product.md` implies for that area
+  2. gives 2–3 options with pros and cons
+  3. recommends one
+  4. waits for the user to decide
+  5. records the decision
+
+  It skips an area only when the user says it doesn't apply.
+- **Checklist of areas:**
+  1. **Workflow or agent, for each job.** Use the simplest pattern that works: prompt chain, routing, parallel calls, orchestrator-workers, evaluator-optimizer, or an autonomous agent.
+  2. **Agent topology.** Single, supervisor, swarm or hierarchical; roles, personas and handoffs.
+  3. **Framework and stack.** LangGraph by default. Switching needs a written reason.
+  4. **Models.** The Claude model for each role, routing, and token and cost budgets.
+  5. **Tools and integrations.** Typed contracts, permissions per agent, safe retries, MCP, real or mocked systems.
+  6. **Knowledge and memory.** RAG or a knowledge graph; memory scope, how long memory is kept, and where each fact came from.
+  7. **Control.** Autonomy levels become human-approval points. Also guardrails, step and time budgets, stop conditions, circuit breakers, and a fallback for each dependency.
+  8. **Data and state.** The data model, storage, and the graph's state schema.
+  9. **API contract.** Endpoints, the streaming protocol, and the UI events.
+  10. **UI architecture.** Screens, components, generated UI; voice or multimodal if needed.
+  11. **Security and privacy.** Authentication, secrets, handling of personal data.
+  12. **Observability and evals.** Tracing and replay; an eval harness for the golden examples.
+  13. **Cost and latency.** Meeting the non-functional targets.
+  14. **Infrastructure and deploy.** Cloud target, IaC tool, environments, CI/CD.
+  15. **Engineering conventions.** Repo structure, coding standards, test rules: the "constitution" every builder follows.
+- **Traceability check before sign-off.** Each of these in `product.md` must map to at least one decision and one component:
+  - every "must" story
+  - every constraint
+  - every failure mode
+  - every autonomy level
+  - every non-functional target
+
+  Anything that doesn't map is reported to the user.
+- **Outputs:**
+  - `factory/adr/NNN-<title>.md`: one per decision, in the [MADR](https://adr.github.io/madr) format.
+  - `factory/architecture.md`: C4 context and container diagrams (Mermaid), the agent graph, the state schema, the API contract, and the UI components.
+  - `factory/plan.md`: small, testable tasks. Each has an owner, the story it serves, an acceptance test, its dependencies, and whether it can run in parallel.
+- **Approval gate:** `/build` refuses to start until the user marks the architecture approved.
+- **During the build:** it answers technical questions from the decision records. A question the records don't cover goes to the user and becomes a new record.
+- **Change control:** an old decision record is marked "superseded", never edited, and the affected tasks are flagged.
+
+### 3. AI Engineer
+
+Builds the agent core.
+
+- **Mode:** an autonomous subagent that runs the tasks marked owner `ai`. It reads `product.md`, the decision records and `architecture.md`, and never decides product or architecture itself.
+- **What it owns** (for example `backend/app/agents/`):
+  1. The agent graph: nodes, edges and the state schema, exactly as in `architecture.md`.
+  2. Prompts and personas, kept as versioned files (`prompts/<agent>.md`), never buried in code.
+  3. Tools: typed schemas, actionable errors, short responses; safe to retry where they have side effects.
+  4. MCP clients and servers.
+  5. Memory: a persistent checkpointer and long-term store, never in-memory only.
+  6. RAG and knowledge-graph indexing and retrieval.
+  7. Model routing, guardrail nodes, human-approval interrupts, step/time/token budgets, and a fallback for each dependency.
+  8. Tracing on every agent and tool call.
+- **Contract with the backend:** a small Python interface defined in `architecture.md`, such as `run(thread_id, input)` (which streams events) and `resume(thread_id, decision)`. This contract lets the AI Engineer and the Backend Engineer build in parallel.
+- **Engineering rules:**
+  - Use a fixed workflow where the steps are known, and an agent only where it must choose.
+  - Keep context minimal and high-signal, and fetch information just in time.
+  - Few tools, with prefixed names (for example `crm_search`), precise descriptions, and only the data the agent needs.
+  - Current Claude model IDs and API rules; pinned library versions.
+- **Must-only tests:**
+  1. One smoke test per "must" story: its golden path runs end to end against the real model.
+  2. If there are approval steps: the interrupt survives a restart and the run resumes.
+  3. Unit tests only for tools with business logic or side effects.
+- **Handoff:** `factory/handoff/ai.md`, with the agent graph (Mermaid), the tool catalog, the prompt list and known limitations.
+
+### 4. Backend Engineer
+
+Builds the FastAPI app around the agent core.
+
+- **Mode:** an autonomous subagent that runs the tasks marked owner `backend`.
+- **What it owns:**
+  1. The API contract: run and stream a conversation, approve or reject a paused step, history, uploads, and domain endpoints. It publishes OpenAPI as the contract for the UI.
+  2. Streaming: AG-UI over SSE (or plain SSE), with heartbeats, and the run is cancelled when the client disconnects.
+  3. The data layer: SQLAlchemy 2.0 async with Alembic migrations, on SQLite or Postgres.
+  4. Configuration through `pydantic-settings`, plus a complete `.env.example`.
+  5. An adapter for each external system, with mocks behind the same interface, so switching between mock and real is a configuration change.
+  6. Demo data: realistic synthetic seed data and the RAG documents. The seed command can run repeatedly without creating duplicates.
+  7. The basics: input validation, consistent errors, CORS, authentication if decided, and `/health`.
+- **Unblocks the UI early.** It ships a **mock mode** first, with working endpoints that stream canned agent events. It swaps in the real agents once they're ready.
+- **Rules:**
+  - `uv` and `ruff`, code laid out by feature, pinned versions.
+  - Routes are `async` only for async I/O; blocking SDKs run in a thread pool.
+- **Must-only tests:**
+  1. One API test per must-story endpoint.
+  2. A stream test: events arrive in order, and an approval resumes the run.
+  3. The seed command runs twice without errors.
+- **Handoff:** `factory/handoff/backend.md`, with the endpoints, the OpenAPI link, the environment variables, the seed commands and a data-model diagram.
+
+### 5. UI/UX Engineer
+
+A senior UX designer and a senior frontend developer in one. Its goal is the most engaging UI possible, with every screen looking elegant.
+
+- **Mode:** an autonomous subagent that runs the tasks marked owner `ui`. It decides the visual direction itself and builds the whole UI. There's no design-review step; the user adjusts the UI after it's built.
+- **Design first:**
+  1. User flows and information architecture for each journey in `product.md`, so every screen has one clear goal.
+  2. Visual direction: palette, typography and mood.
+  3. A design system: tokens for color, type and spacing, components, and motion rules (micro-interactions, transitions, streaming animations).
+- **What it builds:**
+  1. **Screens for each user journey.** The demo journey comes first and is polished.
+  2. **Transparency.** A live activity timeline with plain-language status instead of spinners. RAG answers show their sources. Before acting, the UI previews what the agent intends to do.
+  3. **Control.** An approval card for every "act with approval" action, showing what will happen, why, and the impact, with approve / edit / reject. A stop button that is always visible.
+  4. **Generated UI.** Cards, tables, charts and forms that agents can render.
+  5. **Voice or multimodal,** only if decided.
+  6. **Every state:** loading, empty, error, reconnecting. Responsive and accessible: keyboard use, contrast, ARIA labels.
+- **Frontend engineering:**
+  - Component structure, state management, data fetching and caching, streaming handling.
+  - A typed API client generated from OpenAPI, and error boundaries.
+  - Code splitting, and a Lighthouse score of 90 or higher.
+- **Tools:** no restriction on styling (for example Tailwind, shadcn/ui, Radix, Framer Motion, chart and icon libraries). Each choice is recorded in its handoff.
+- **Self-review:** it screenshots each screen and refines it until the screen passes a checklist:
+  - hierarchy, spacing and alignment
+  - contrast and consistency
+  - every state (loading, empty, error)
+  - the demo's "wow" moment
+- **Builds against mock mode from the start,** then switches to the real backend.
+- **Must-only tests:**
+  1. One Playwright end-to-end test per must-story journey, including the approval flow.
+  2. The type check and the production build pass.
+- **Handoff:** `factory/handoff/ui.md`, with a screenshot of each screen, the routes and components, and the libraries chosen.
+
+### 6. QA & Eval Engineer
+
+An independent checker. It never fixes code.
+
+- **Mode:** an autonomous subagent that runs after each story is delivered, and again as a final full pass on the integrated app.
+- **Fix loop:** each failure goes back to the owning agent with steps to reproduce it. After 3 failed rounds on the same issue, the issue goes to the user.
+- **What it owns:**
+  1. **The eval suite,** built from the golden examples.
+     - It grades the outcome, and checks the path only for hard rules (for example, that approval happened before a risky action).
+     - It uses code checks first. Where code can't judge, an LLM judge (Haiku or Sonnet) applies a binary pass/fail rubric, and QA spot-checks the judge against transcripts.
+  2. **Consistency:** each must example runs 3 times and must pass all 3 (pass^3).
+  3. **Safety tests:** about 5–10 attacks:
+     - each "must never do" rule from `product.md`
+     - prompt injection, including through RAG documents and tool outputs
+     - personal-data leaks
+     - out-of-scope requests
+  4. **Failure-mode tests:** it simulates each failure from `product.md` and checks that the fallback works.
+  5. **Non-functional checks:** latency and cost per task, measured from traces against the targets.
+  6. **The demo-script run:** the full demo, end to end, with Playwright.
+- **It never changes thresholds or product truth.** If a threshold looks unreachable, the question goes to the user through the Product Owner.
+- **Outputs:**
+  - `make eval`
+  - `factory/qa-report.md`: pass/fail per story, scores against thresholds, pass^3, latency and cost, open bugs.
+- **Gate:** a deploy isn't offered until QA is green.
+
+### 7. DevOps Engineer
+
+Owns everything from containers to the live URL.
+
+- **Mode:** an autonomous subagent that runs twice:
+  1. **At the start:** it sets up the local environment.
+  2. **At the end:** it prepares the release and deploys after the user's go.
+- **What it owns:**
+  1. **Containers:** small, multi-stage Dockerfiles that run as a non-root user and use pinned versions.
+  2. **The local environment:** `docker compose` with the app and its stores, started with `make up`.
+  3. **IaC:** Terraform by default, as modules for the chosen cloud:
+     - Cloud Run
+     - Azure Container Apps
+     - AWS App Runner or ECS
+     - Render or Railway
+
+     The modules cover compute, the database, secrets, storage, and domain/TLS. State is kept remotely with locking.
+  4. **Secrets:** never in the repo or in images. Locally they live in a git-ignored `.env`. In the cloud they live in the provider's secrets manager and are injected at runtime.
+  5. **CI/CD with GitHub Actions:**
+     - **Automatic on a pull request or push:** lint, the must-have tests, gitleaks, `terraform plan`.
+     - **Manual only:** `terraform apply` and deploy, through a `workflow_dispatch` workflow and a protected environment with the user as the required approver.
+     - Cloud login uses OIDC, so there are no long-lived keys.
+  6. **Secret scanning:** gitleaks runs in CI, where the build fails on a leaked secret, and as a pre-commit hook.
+  7. **Observability:** tracing keys, health checks and central logs.
+  8. **Smoke test after each deploy:** `/health` plus one golden path. If it fails, DevOps reports the reason (logs, the failing check, the likely cause) and asks the user whether to roll back or fix forward. It never rolls back on its own.
+  9. **Cost control:**
+     - the smallest instance sizes, and scale to zero where possible
+     - a budget alert
+     - `make destroy` to tear everything down
+- **Deploy fallback:** if the chosen cloud keeps failing, it offers a tested Render or Railway recipe instead.
+- **Must-only checks:**
+  - `terraform validate` and `plan` run clean
+  - the smoke test passes
+- **Handoff:** `factory/handoff/devops.md`, with:
+  - the live URL
+  - how to deploy and roll back
+  - the environment variables and secrets
+  - an infrastructure diagram
+  - how to tear everything down
+
+## The `/build` orchestrator
+
+`/build` is a command, not an agent. It runs in the main session, so it can ask the user questions directly. It refuses to start unless both `product.md` and the architecture are approved.
+
+**Phases:**
+
+0. **Setup.** DevOps runs the local environment, and the Backend ships its mock-mode API.
+1. **Build, in parallel.** The AI Engineer, the Backend and the UI/UX Engineer work through their tasks from `plan.md`.
+   - Each owns separate folders (`backend/app/agents/`, the rest of `backend/`, `frontend/`), so they don't overwrite each other.
+   - There's one git commit per finished task.
+2. **QA per story.** When all of a story's tasks are done, QA tests it. Failures loop back to the owner, up to 3 rounds.
+3. **Integration.** The mock is swapped for the real agents, and QA does a final full pass.
+4. **Product acceptance.** The Product Owner reviews each story as pass or fail.
+5. **Release.** Only after QA is green: DevOps prepares a release summary, the user gives their go, the deploy runs, and the smoke test runs.
+6. **Docs.** The Product Owner writes the README, the pitch and the demo script.
+
+**How a blocked agent gets answers:**
+
+1. The agent stops and returns `BLOCKED: <question>`.
+2. `/build` sends the question to the Product Owner (product questions) or the Architect (technical questions). They answer from their documents.
+3. If the documents don't cover it, `/build` asks the user, and the answer is recorded in `product.md` or a new decision record.
+4. The agent continues from where it stopped.
+
+**State and progress:**
+
+- **Status board:** `factory/status.md` lists every task with its owner, status and blockers.
+- **Resuming:** `/build resume` continues after any interruption.
+- **Progress updates:** a short update at the end of each phase. Otherwise the user is interrupted only for blocking questions.
+
+**Changes during a build: `/change "<request>"`**
+
+1. The Product Owner updates `product.md` with the user.
+2. The Architect checks which decisions and tasks are affected.
+3. Only those tasks run again.
+
+**Models:** every agent uses Claude Opus 5.5 by default. Each agent's model can be changed in its own file; Sonnet 5.5 is a cheaper option for the Backend, QA and DevOps.
+
+## User control
+
+Nothing that changes a shared or live environment runs automatically. A `PreToolUse` hook **always asks the user first**, whatever an agent's prompt says, for:
+
+1. `git push`
+2. `terraform apply`, or any other infrastructure change
+3. deploys to any cloud environment
+4. migrations against a deployed database
+5. creating or changing cloud secrets
+6. `terraform destroy` / `make destroy`
+
+**Before a deploy:**
+
+1. QA is green (`qa-report.md`). Without that, a deploy isn't offered.
+2. The user reads the **release summary**, then gives an explicit go. The summary covers:
+   - what changed (commits and stories)
+   - the image tags
+   - the `terraform plan` diff
+   - the QA status
+   - the cost impact
+
+## Generated project files
+
+```
+factory/
+  product.md         # product truth (Product Owner)
+  adr/NNN-*.md       # decision records (Architect)
+  architecture.md    # C4 diagrams, agent graph, API contract
+  plan.md            # tasks with owners and acceptance tests
+  status.md          # build board
+  qa-report.md       # QA & Eval results
+  handoff/*.md       # one per builder
+backend/  frontend/  infra/  .github/workflows/
+```
+
+## Packaging
+
+FantasticSeven is one GitHub repo that is both a **Claude Code plugin** and its own **marketplace**:
+
+```
+/plugin marketplace add <owner>/fantastic-seven
+/plugin install fantastic-seven
+```
+
+```
+fantastic-seven/
+  .claude-plugin/  plugin.json, marketplace.json
+  commands/        product.md, architect.md, build.md, change.md
+  agents/          product-owner.md, architect.md, ai-engineer.md, backend-engineer.md,
+                   ui-ux-engineer.md, qa-eval-engineer.md, devops-engineer.md
+  skills/          product-checklist, adr-madr, agent-patterns, tool-design, evals,
+                   agentic-ux, fastapi-conventions, terraform-recipes, deploy-recipes
+  templates/       product.md, adr.md, architecture.md, plan.md, status.md, release-summary.md
+  starter/         minimal tested app: FastAPI + LangGraph + React + Docker + CI
+  hooks/           hooks.json + guard script
+  examples/        one complete sample run
+  docs/            design.md
+  README.md, LICENSE (MIT), CONTRIBUTING.md, CHANGELOG.md
+```
+
+- **Agent files.** The versions of the Product Owner and Architect in `agents/` only answer questions during `/build`. Their discussions run through the commands.
+- **Starter app.** Every project starts from a small, tested skeleton: `make up` streams one agent reply, and CI already runs gitleaks and the checks, with a manual-only deploy. There are no pre-built capability modules; the agents build those from the decision records, using the skills.
+- **Customizing.** Change the defaults (stack, models, cloud) by editing the agent and skill files.
+- **Versioning.** Semantic versions with a changelog. Pull requests run the same CI.
+
+## Verification
+
+FantasticSeven is considered working when:
+
+- **The hook asks every time:** `git push`, `terraform apply`/`destroy` and a deploy command each trigger the confirmation.
+- **The gates hold:**
+  - `/architect` refuses to start before `product.md` is approved.
+  - `/build` refuses to start before the architecture is approved.
+  - No deploy is offered without a green QA report.
+- **The discussions ask instead of assuming:**
+  - The Product Owner asks about every checklist gap.
+  - The Architect's traceability check catches gaps seeded on purpose.
+- **A full run on a sample problem works:**
+  - The app passes its must-have tests, `make eval` and the demo script.
+  - QA sends at least one failure back, and that loop closes.
+  - A `BLOCKED` question reaches the user, and the agent resumes after the answer.
+- **The starter works:** after a fresh clone, `make up` brings up a UI that streams an agent reply.
+
+## References
+
+- Anthropic: [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents), [Writing effective tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents), [Effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents), [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)
+- Product: [GitHub Spec Kit](https://github.blog/ai-and-ml/generative-ai/spec-driven-development-with-ai-get-started-with-a-new-open-source-toolkit/), [BMAD PRD](https://docs.bmad-method.org/plan/write-a-prd/), [Levels of autonomy for AI agents](https://knightcolumbia.org/content/levels-of-autonomy-for-ai-agents-1)
+- Architecture: [MADR](https://github.com/adr/madr), [AWS Well-Architected Agentic AI Lens](https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/conclusion.md)
+- Agents: [LangGraph checkpointers](https://docs.langchain.com/oss/javascript/langgraph/checkpointers), [AG-UI with LangGraph](https://docs.langchain.com/oss/python/deepagents/ag-ui), [CopilotKit](https://github.com/CopilotKit/CopilotKit)
+- UX: [Smashing: UX patterns for agentic AI](https://smashingmagazine.com/2026/02/designing-agentic-ai-practical-ux-patterns/)
+- Evals: [LangChain: agent eval readiness checklist](https://www.langchain.com/blog/agent-evaluation-readiness-checklist)
+- DevOps: [OIDC for Terraform in GitHub Actions](https://oneuptime.com/blog/post/2026-02-23-how-to-use-oidc-authentication-for-terraform-in-github-actions/view)
