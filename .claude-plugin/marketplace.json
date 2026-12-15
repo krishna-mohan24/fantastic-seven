@@ -1,0 +1,13 @@
+{
+  "name": "fantastic-seven",
+  "owner": { "name": "krishna-mohan24", "url": "https://github.com/krishna-mohan24" },
+  "metadata": { "description": "The FantasticSeven software factory for Claude Code." },
+  "plugins": [
+    {
+      "name": "fantastic-seven",
+      "source": "./",
+      "description": "Seven AI agents that take your idea to a shipped agentic app.",
+      "version": "0.1.0"
+    }
+  ]
+}

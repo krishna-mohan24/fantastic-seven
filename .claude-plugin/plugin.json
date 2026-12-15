@@ -1,0 +1,10 @@
+{
+  "name": "fantastic-seven",
+  "version": "0.1.0",
+  "description": "Seven AI agents that take your idea to a shipped agentic app: product, architecture, agents, backend, UI, QA/evals and DevOps, with you approving every decision.",
+  "author": { "name": "krishna-mohan24", "url": "https://github.com/krishna-mohan24" },
+  "homepage": "https://github.com/krishna-mohan24/fantastic-seven",
+  "repository": "https://github.com/krishna-mohan24/fantastic-seven",
+  "license": "MIT",
+  "keywords": ["agentic-ai", "software-factory", "multi-agent", "langgraph", "fastapi", "react", "spec-driven", "evals", "devops"]
+}
