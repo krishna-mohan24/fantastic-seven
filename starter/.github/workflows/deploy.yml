@@ -1,0 +1,23 @@
+# Manual only. Runs when you start it, and waits for your approval on the protected "production" environment
+# (Settings → Environments → production → Required reviewers: you). The DevOps Engineer fills in the steps.
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit or tag to deploy (QA must be green for it)
+        required: true
+permissions:
+  contents: read
+  id-token: write   # OIDC login to the cloud; no long-lived keys
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - name: Not configured yet
+        run: |
+          echo "::error::The deploy isn't set up yet. The DevOps Engineer adds cloud login (OIDC), image push, terraform apply of the saved plan, and the smoke test."
+          exit 1

@@ -1,0 +1,12 @@
+name: app
+services:
+  backend:
+    build: { context: .., dockerfile: infra/backend.Dockerfile }
+    env_file:
+      - path: ../.env
+        required: false
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+  frontend:
+    build: { context: .., dockerfile: infra/frontend.Dockerfile }
+    ports: ["127.0.0.1:${UI_PORT:-8080}:8080"]
+    depends_on: [backend]

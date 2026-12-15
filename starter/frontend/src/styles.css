@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 0; }
+.shell { max-width: 720px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 16px; box-sizing: border-box; }
+.log { flex: 1; list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.log li { padding: 10px 14px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; }
+.user { align-self: flex-end; background: #257de0; color: #fff; }
+.assistant { align-self: flex-start; background: color-mix(in srgb, currentColor 8%, transparent); }
+.empty { color: GrayText; align-self: center; }
+.error { color: #dc3c3d; }
+.composer { display: flex; gap: 8px; }
+.composer input { flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid GrayText; font: inherit; }
+.composer button { padding: 10px 16px; border-radius: 10px; border: 0; background: #257de0; color: #fff; font: inherit; cursor: pointer; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

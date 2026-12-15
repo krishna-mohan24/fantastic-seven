@@ -1,0 +1,53 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  names:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Branch name and PR title follow the conventions
+        env:
+          BRANCH: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          echo "$BRANCH" | grep -Eq '^(feat|fix|test|infra|ci|docs|refactor|chore)/[a-z0-9]+(-[a-z0-9]+)*$' && [ ${#BRANCH} -le 50 ] \
+            || { echo "::error::branch '$BRANCH' must be <type>/<scope>-<description>, lowercase, at most 50 characters"; exit 1; }
+          echo "$TITLE" | grep -Eq '^(✨ feat|🐛 fix|✅ test|🏗️? infra|👷 ci|📝 docs|♻️? refactor|🔧 chore)\([a-z0-9-]+\): .*[^.]$' \
+            || { echo "::error::title must be '<emoji> <type>(<scope>): <summary>'"; exit 1; }
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --no-banner --redact
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --prefix frontend
+      - run: npm --prefix frontend run build
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f infra/docker-compose.yml build
