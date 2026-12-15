@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: FantasticSeven
+    folder: FantasticSeven
+    type: file
+    options:
+      path: /otel-lgtm/fantastic-seven

@@ -414,9 +414,15 @@ Cost is computed from the token counts and a price table in the plugin. The toke
 - **The questions log:** each question, who answered it, and how long the agent waited.
 - **The gates log:** each gated action, with the user's approval or decline.
 
-### Team view (optional)
+## Observability: `/observability`
 
-Claude Code's built-in OpenTelemetry export covers tokens, cost per agent, sessions and tool decisions, and can be sent to Langfuse, Grafana or any OTLP backend. A plugin can't turn it on; each user enables it in their own settings. The README includes the recipe.
+`/dashboard` answers "what is the factory doing?". `/observability` adds Claude Code's own OpenTelemetry export, viewed in a local Grafana stack, for everything around it: every session's cost, tokens and models, tool calls and failures, permission decisions, API errors, and traces.
+
+- **The stack:** one container, `grafana/otel-lgtm` (OTel collector, Prometheus, Loki, Tempo and Grafana), started with `docker compose`. Ports bind to localhost only, and data persists in a Docker volume. A prebuilt dashboard, *FantasticSeven · Claude Code*, is provisioned on start.
+- **Signals:** metrics go to Prometheus (`claude_code_cost_usage_USD_total`, `claude_code_token_usage_tokens_total`, sessions, active time), events go to Loki (`tool_result`, `tool_decision`, `api_request`, `api_error` and more), and traces go to Tempo (one per interaction, with model-request and tool spans; traces are a Claude Code beta).
+- **Turning it on:** Claude Code reads the OTel variables only from user, shell or managed settings, never from a project's settings. So `/observability` explains what will change and **asks before writing** to `~/.claude/settings.json`. It writes a backup first, refuses to overwrite an existing different backend, and `/observability off` removes only what it added. Prompt and tool content stay redacted.
+- **Why both views:** Claude Code reports agents from non-official plugins as `custom`, so the per-agent and per-story cost of the FantasticSeven agents comes from `/dashboard`, which reads the agents' transcripts. Grafana covers the totals and everything outside the build.
+- **Generated apps:** the apps the factory builds are traced with Langfuse (or LangSmith, if the Architect decides so), set up by the DevOps Engineer. That's separate from the factory's own observability.
 
 ### Future: headless mode
 
@@ -530,7 +536,7 @@ FantasticSeven is one GitHub repo that is both a **Claude Code plugin** and its 
 ```
 fantastic-seven/
   .claude-plugin/  plugin.json, marketplace.json
-  commands/        product.md, architect.md, build.md, change.md, dashboard.md
+  commands/        product.md, architect.md, build.md, change.md, dashboard.md, observability.md
   agents/          product-owner.md, architect.md, ai-engineer.md, backend-engineer.md,
                    ui-ux-engineer.md, qa-eval-engineer.md, devops-engineer.md
   skills/          product-checklist, adr-madr, agent-patterns, tool-design, evals,
@@ -538,7 +544,8 @@ fantastic-seven/
   templates/       product.md, adr.md, architecture.md, plan.md, status.md, release-summary.md
   starter/         minimal tested app: FastAPI + LangGraph + React + Docker + CI
   hooks/           hooks.json, guard script, telemetry hooks
-  scripts/         dashboard generator (Python standard library only)
+  scripts/         dashboard generator and observability setup (Python standard library only)
+  observability/   local Grafana stack (docker compose) and its prebuilt dashboard
   examples/        one complete sample run
   docs/            design.md
   README.md, LICENSE (MIT), CONTRIBUTING.md, CHANGELOG.md
