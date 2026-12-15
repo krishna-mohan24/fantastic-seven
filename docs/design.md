@@ -296,10 +296,10 @@ Owns everything from containers to the live URL.
 **Phases:**
 
 0. **Setup.** DevOps runs the local environment, and the Backend ships its mock-mode API.
-1. **Build, in parallel.** The AI Engineer, the Backend and the UI/UX Engineer work through their tasks from `plan.md`.
+1. **Build, one story branch at a time.** For each story, `/build` creates its branch (see [Git conventions](#git-conventions)). The AI Engineer, the Backend and the UI/UX Engineer then work on that story's tasks in parallel.
    - Each owns separate folders (`agents/`, `backend/`, `frontend/`; DevOps owns `infra/`), so they don't overwrite each other.
-   - There's one git commit per finished task.
-2. **QA per story.** When all of a story's tasks are done, QA tests it. Failures loop back to the owner, up to 3 rounds.
+   - The agents don't commit. At the end of the story, `/build` commits the work one layer at a time, in order (see [Commits](#commits)).
+2. **QA per story.** When all of a story's tasks are done, QA tests the branch. Failures loop back to the owner, up to 3 rounds. When QA is green, `/build` prepares the PR with its review guide.
 3. **Integration.** The mock is swapped for the real agents, and QA does a final full pass.
 4. **Product acceptance.** The Product Owner reviews each story as pass or fail.
 5. **Release.** Only after QA is green: DevOps prepares a release summary, the user gives their go, the deploy runs, and the smoke test runs.
@@ -314,7 +314,7 @@ Owns everything from containers to the live URL.
 
 **State and progress:**
 
-- **Status board:** `factory/status.md` lists every task with its owner, status and blockers.
+- **Status board:** `factory/status.md` lists every task with its owner, status and blockers, for the user to read. The machine checkpoint is `factory/state.json` (below).
 - **Resuming:** `/build resume` continues after any interruption.
 - **Progress updates:** a short update at the end of each phase. Otherwise the user is interrupted only for blocking questions.
 
@@ -325,6 +325,156 @@ Owns everything from containers to the live URL.
 3. Only those tasks run again.
 
 **Models:** every agent uses Claude Opus 5.5 by default. Each agent's model can be changed in its own file; Sonnet 5.5 is a cheaper option for the Backend, QA and DevOps.
+
+### How agents are run and routed
+
+Claude Code allows only one level of agents: subagents can't start other subagents, and they can't talk to the user. So `/build` is the single conductor in the main session, and every agent reports back to it.
+
+- **Task routing:** each task in `plan.md` has an `owner`, which maps to one agent: `ai` → ai-engineer, `backend` → backend-engineer, `ui` → ui-ux-engineer, `qa` → qa-eval-engineer, `devops` → devops-engineer. Ready tasks (all dependencies done) with different owners are started in parallel. Tasks with the same owner run one after another.
+- **The brief:** each agent starts with an empty context, so the files are its memory. The brief names:
+  - the task ID, its story and its acceptance test
+  - which documents to read
+  - the one folder the agent may write to
+  - the branch and the conventions to follow
+
+### The return contract
+
+Every agent's final message is exactly one of:
+
+| Reply | Meaning |
+|---|---|
+| `DONE: <task-id>` | Done. Followed by a short summary and the files changed |
+| `BLOCKED[product\|tech]: <question>` | Needs an answer. The agent first saves a work-in-progress note in `factory/handoff/` |
+| `FAILED: <reason>` | An error the agent can't fix |
+
+QA replies `PASS`, or `FAIL` with a list of failures, each with an owner and steps to reproduce it. The Product Owner and the Architect, in answer mode, reply `ANSWER: …` (quoting the source line) or `UNKNOWN`. `/build` routes only on these replies, never on the agents' reasoning.
+
+### Commits
+
+`/build` is the only process that commits and the only one that writes `status.md` and `state.json`. This keeps parallel agents from colliding in git and gives the layer-ordered commits the conventions require. When a story's tasks are done, `/build` commits each layer in turn (agents, backend, frontend, tests), each commit with its type emoji.
+
+### The build state graph
+
+`/build` follows a fixed state graph, in the same spirit as a LangGraph graph, but run by the plugin itself. The nodes are fixed, the transitions are set by the return contract, and the state is saved after every step.
+
+```mermaid
+flowchart TD
+  S([start]) --> G{docs approved?}
+  G -- no --> X([stop: run /product or /architect])
+  G -- yes --> SET[setup: local env + mock API]
+  SET --> PICK[pick next story]
+  PICK --> BUILD[build: agents in parallel]
+  BUILD -- all DONE --> QA[QA tests the branch]
+  QA -- PASS --> PR[PR ready, with review guide]
+  PR --> PICK
+  QA -- FAIL --> FIX[route each failure to its owner]
+  FIX -- round ≤ 3 --> QA
+  FIX -- round > 3 --> ASK[ask the user]
+  BUILD -- BLOCKED --> Q[Product Owner / Architect answer]
+  Q -- UNKNOWN --> ASK
+  Q -- ANSWER --> BUILD
+  ASK --> BUILD
+  PICK -- no stories left --> INT[integrate + final QA]
+  INT --> ACC[Product Owner acceptance]
+  ACC --> REL[release summary]
+  REL -- user's go --> DEP[deploy + smoke test]
+  DEP -- fails --> ASK2[ask the user: roll back or fix forward]
+  DEP -- passes --> DOC[README, pitch, demo] --> E([done])
+```
+
+- **Checkpoint:** `factory/state.json` holds the current node and story, each story's state and QA rounds, each task's owner and state, the questions with their answers, and the latest eval scores. `/build` rewrites it after every step, and `/build resume` re-enters at the saved node. It's plain JSON so the telemetry hooks can read it with no extra libraries.
+- **Interrupts:** the "ask the user" nodes are the only places `/build` stops for the user.
+- **Logging:** every move from one node to another is written to the telemetry log, which is what lets the dashboard show the live graph.
+
+## Observability: `/dashboard`
+
+Users can see what the factory is doing and what it costs, with no setup and no external account.
+
+### What's recorded
+
+Events are appended to `factory/telemetry/events.jsonl`, one JSON object per line.
+
+| Source | Events |
+|---|---|
+| Plugin hooks (`SubagentStart`, `SubagentStop`) | agent start and stop, duration, outcome (taken from the agent's final reply), and token usage (read from the agent's own transcript) |
+| `PreToolUse` guard hook | every gated action, and whether the user approved it |
+| `/build`, through `state.json` (a hook turns each change into events) | moves between graph nodes, task routing, questions and who answered them, QA rounds and results, eval scores, PR-ready events |
+
+Cost is computed from the token counts and a price table in the plugin. The token counts come from the agents' logs, so the figures are estimates and can differ from the bill.
+
+### The dashboard
+
+`/dashboard` generates `factory/dashboard.html`, a single self-contained page with no server, and opens it. While `/build` is running, the hooks regenerate the page and it reloads itself. It shows:
+
+- **Headline numbers:** total cost, tokens, elapsed time, stories done, QA pass rate, open questions.
+- **The live state graph,** with the current node highlighted.
+- **An agent timeline:** when each agent ran, and its outcome.
+- **Cost and tokens** by agent and by story.
+- **Quality:** QA rounds per story, eval scores against thresholds, pass^3.
+- **The questions log:** each question, who answered it, and how long the agent waited.
+- **The gates log:** each gated action, with the user's approval or decline.
+
+### Team view (optional)
+
+Claude Code's built-in OpenTelemetry export covers tokens, cost per agent, sessions and tool decisions, and can be sent to Langfuse, Grafana or any OTLP backend. A plugin can't turn it on; each user enables it in their own settings. The README includes the recipe.
+
+### Future: headless mode
+
+A LangGraph + Claude Agent SDK runner for CI or server runs. It would use API-key billing, so it's not the default.
+
+## Git conventions
+
+These rules apply to the FantasticSeven repo itself and to every project it generates. Every agent follows them, and CI checks them.
+
+### Branches: `<type>/<scope>-<short-description>`
+
+- Lowercase words joined with hyphens, 50 characters at most, plain text only (no emojis).
+- **Type:** one of the eight types below.
+- **Scope:** the area the change touches:
+  - in a generated project: `agents`, `backend`, `frontend` or `infra`, or a story ID such as `s03`
+  - in FantasticSeven itself: `plugin` or `factory`
+- Examples: `feat/agents-supervisor-graph`, `fix/backend-stream-timeout`, `test/agents-golden-evals`, `infra/cloudrun-terraform`, `feat/s03-triage-inbox`.
+
+### Commits and PR titles: `<emoji> <type>(<scope>): <summary>`
+
+The emoji for each type is fixed (from [gitmoji](https://gitmoji.dev)):
+
+| Emoji | Type | Use for |
+|---|---|---|
+| ✨ | `feat` | a new capability |
+| 🐛 | `fix` | a bug fix |
+| ✅ | `test` | tests and evals only |
+| 🏗️ | `infra` | Terraform, Docker, cloud |
+| 👷 | `ci` | pipelines |
+| 📝 | `docs` | documentation |
+| ♻️ | `refactor` | a code change with no change in behavior |
+| 🔧 | `chore` | dependencies and configuration |
+
+Example: `✨ feat(agents): add supervisor graph with approval interrupt`.
+
+The summary is in the imperative mood ("add", not "added") and has no trailing period. PRs are squash-merged, so the history of `main` reads as one line per PR.
+
+### Branch strategy for generated projects
+
+1. **One branch per story**, sliced thin and end to end, for example `feat/s03-triage-inbox`. Each PR is one feature the user can demo.
+2. **Commits in layer order:** agents, then backend, then frontend, then tests. A reviewer can read the PR one layer at a time, commit by commit.
+3. **Small PRs:** about 400 changed lines at most, not counting lock files and generated code. If a story would go over, the Product Owner splits it into smaller stories.
+4. **The PR is opened only after QA is green.** Its description follows the PR template (below).
+5. **Work that isn't a story gets its own small branch**, for example `infra/cloudrun-terraform`, `ci/gitleaks` or `chore/backend-deps`.
+
+### The PR template
+
+Every PR description contains:
+- **What and why:** two or three sentences.
+- **Serves:** the story ID and any decision records.
+- **Review guide:** what to look at first, plus a table of the changes in each layer.
+- **Evidence:** the tests added or run, the eval results, and screenshots of any UI change.
+- **Checklist:** must-have tests pass, gitleaks is clean, no secrets were added.
+
+### Enforcement
+
+- A CI check rejects any branch name or PR title that doesn't follow these rules.
+- `main` is protected: no direct pushes, and each branch is deleted after it's merged.
 
 ## User control
 
@@ -355,7 +505,10 @@ factory/
   adr/NNN-*.md       # decision records (Architect)
   architecture.md    # C4 diagrams, agent graph, API contract
   plan.md            # tasks with owners and acceptance tests
-  status.md          # build board
+  status.md          # build board, for the user to read
+  state.json         # state-graph checkpoint (machine-readable)
+  telemetry/         # events.jsonl
+  dashboard.html     # generated by /dashboard
   qa-report.md       # QA & Eval results
   handoff/*.md       # one per builder
 agents/            # agent core: graphs, prompts, tools, memory, RAG (AI Engineer)
@@ -377,14 +530,15 @@ FantasticSeven is one GitHub repo that is both a **Claude Code plugin** and its 
 ```
 fantastic-seven/
   .claude-plugin/  plugin.json, marketplace.json
-  commands/        product.md, architect.md, build.md, change.md
+  commands/        product.md, architect.md, build.md, change.md, dashboard.md
   agents/          product-owner.md, architect.md, ai-engineer.md, backend-engineer.md,
                    ui-ux-engineer.md, qa-eval-engineer.md, devops-engineer.md
   skills/          product-checklist, adr-madr, agent-patterns, tool-design, evals,
                    agentic-ux, fastapi-conventions, terraform-recipes, deploy-recipes
   templates/       product.md, adr.md, architecture.md, plan.md, status.md, release-summary.md
   starter/         minimal tested app: FastAPI + LangGraph + React + Docker + CI
-  hooks/           hooks.json + guard script
+  hooks/           hooks.json, guard script, telemetry hooks
+  scripts/         dashboard generator (Python standard library only)
   examples/        one complete sample run
   docs/            design.md
   README.md, LICENSE (MIT), CONTRIBUTING.md, CHANGELOG.md
@@ -411,6 +565,8 @@ FantasticSeven is considered working when:
   - The app passes its must-have tests, `make eval` and the demo script.
   - QA sends at least one failure back, and that loop closes.
   - A `BLOCKED` question reaches the user, and the agent resumes after the answer.
+- **Observability works:** after a sample run, `/dashboard` shows each agent's runs, cost by agent, the QA rounds and the current graph node, and the gates log lists each approved push.
+- **Resume works:** a `/build` interrupted mid-story resumes at the saved node.
 - **The starter works:** after a fresh clone, `make up` brings up a UI that streams an agent reply.
 
 ## References
